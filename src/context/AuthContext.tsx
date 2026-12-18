@@ -32,6 +32,8 @@ interface AuthContextValue {
   needsPinVerification: boolean;
   pinGateNotice: string | null;
   signInWithPin: (pin: string) => Promise<void>;
+  verifyPortalPin: (pin: string) => Promise<{ ok: boolean; message?: string; account?: PinPass }>;
+  completePortalPinLogin: () => Promise<void>;
   signInAsAdminWithGoogle: () => Promise<void>;
   verifySubmittedPin: (pin: string) => Promise<PinVerificationResult>;
   signOut: () => Promise<void>;
@@ -52,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const pinLoginInProgressRef = useRef(false);
   const idleTimerRef = useRef<number | null>(null);
+  const pendingPinSessionRef = useRef<{ cred: { user: User }; pass: PinPass; pinHash: string } | null>(null);
 
   const checkAndUnlockPin = useCallback(
     async (profile: UserProfile, isBootstrapAdmin: boolean): Promise<boolean> => {
@@ -342,20 +345,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [accessStatus]);
 
   // Pure PIN Login — NO Google Sign-In popup!
-  const signInWithPin = async (pin: string) => {
+  const verifyPortalPin = async (
+    pin: string,
+  ): Promise<{ ok: boolean; message?: string; account?: PinPass }> => {
     setAuthError(null);
     setAnonymousAuthDisabled(false);
     const cleanedPin = pin.trim();
     if (!isValidPinFormat(cleanedPin)) {
-      setAuthError('Please enter a valid 4 to 8 digit Portal PIN.');
-      return;
+      return { ok: false, message: 'Please enter a valid 4 to 8 digit Portal PIN.' };
     }
 
     pinLoginInProgressRef.current = true;
     try {
-      // Clear any previous session so each PIN login evaluates the exact entered PIN cleanly
       if (auth.currentUser) {
-        await logOutUser();
+        await logOutUser().catch(() => {});
       }
 
       const cred = await signInAnon();
@@ -363,72 +366,84 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const passSnap = await getDoc(doc(db, 'pinPasses', pinHash));
 
       if (!passSnap.exists()) {
-        await logOutUser();
-        setFirebaseUser(null);
-        setUserProfile(null);
-        setAccessStatus('unauthenticated');
-        setAuthError('Invalid PIN. Please enter the Portal PIN assigned by your School Administrator.');
-        return;
+        await logOutUser().catch(() => {});
+        pendingPinSessionRef.current = null;
+        return { ok: false, message: 'Invalid PIN. Please check the PIN assigned by the Administrator.' };
       }
 
       const pass = passSnap.data() as PinPass;
       if (!pass.active) {
-        await logOutUser();
-        setFirebaseUser(null);
-        setUserProfile(null);
-        setAccessStatus('inactive');
-        setAuthError('Your account is currently deactivated. Please contact the School Administrator.');
-        return;
+        await logOutUser().catch(() => {});
+        pendingPinSessionRef.current = null;
+        return { ok: false, message: 'This account is currently deactivated. Please contact the Administrator.' };
       }
 
-      const uid = cred.user.uid;
-      const userRef = doc(db, 'users', uid);
-      const newProfile: UserProfile = {
-        uid,
-        email: pass.email,
-        displayName: pass.displayName,
-        role: pass.role,
-        assignedSection: pass.assignedSection ?? '',
-        linkedLearnerId: pass.linkedLearnerId ?? '',
-        employeeId: pass.employeeId ?? '',
-        position: pass.position ?? '',
-        department: pass.department ?? '',
-        assignedGrade: pass.assignedGrade ?? '',
-        contactNumber: pass.contactNumber ?? '',
-        pinHash,
-        pinVerified: true,
-        active: true,
-        lastLoginAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
-      await setDoc(userRef, newProfile);
-      setFirebaseUser(cred.user);
-      setUserProfile(newProfile);
-      setAccessStatus('authorized');
-      setSessionPinPassed(true);
-      setPinGateNotice(null);
+      pendingPinSessionRef.current = { cred, pass, pinHash };
+      return { ok: true, account: pass };
     } catch (err) {
-      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
-      if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
-        setAnonymousAuthDisabled(true);
-        setAuthError(
-          'PIN-only login requires enabling the Anonymous sign-in provider in Firebase Authentication (one-time setup by the Administrator).',
-        );
-      } else {
-        const msg = err instanceof Error ? err.message : 'Unable to log in with PIN.';
-        setAuthError(msg);
-      }
       if (auth.currentUser) {
         await logOutUser().catch(() => {});
       }
-      setFirebaseUser(null);
-      setUserProfile(null);
-      setAccessStatus('unauthenticated');
+      pendingPinSessionRef.current = null;
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
+        setAnonymousAuthDisabled(true);
+        return {
+          ok: false,
+          message: 'PIN-only login requires enabling the Anonymous sign-in provider in Firebase Authentication.',
+        };
+      }
+      return { ok: false, message: err instanceof Error ? err.message : 'Unable to verify PIN.' };
     } finally {
       pinLoginInProgressRef.current = false;
     }
+  };
+
+  const completePortalPinLogin = async () => {
+    if (!pendingPinSessionRef.current) {
+      throw new Error('No verified PIN session to complete.');
+    }
+    const { cred, pass, pinHash } = pendingPinSessionRef.current;
+    const uid = cred.user.uid;
+    const userRef = doc(db, 'users', uid);
+
+    const newProfile: UserProfile = {
+      uid,
+      email: pass.email,
+      displayName: pass.displayName,
+      role: pass.role,
+      assignedSection: pass.assignedSection ?? '',
+      linkedLearnerId: pass.linkedLearnerId ?? '',
+      employeeId: pass.employeeId ?? '',
+      position: pass.position ?? '',
+      department: pass.department ?? '',
+      assignedGrade: pass.assignedGrade ?? '',
+      contactNumber: pass.contactNumber ?? '',
+      pinHash,
+      pinVerified: true,
+      active: true,
+      lastLoginAt: serverTimestamp(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(userRef, newProfile);
+    setFirebaseUser(cred.user);
+    setUserProfile(newProfile);
+    setAccessStatus('authorized');
+    setSessionPinPassed(true);
+    setPinGateNotice(null);
+    pendingPinSessionRef.current = null;
+  };
+
+  const signInWithPin = async (pin: string) => {
+    const res = await verifyPortalPin(pin);
+    if (!res.ok) {
+      setAuthError(res.message || 'Invalid PIN.');
+      setAccessStatus('unauthenticated');
+      return;
+    }
+    await completePortalPinLogin();
   };
 
   const signInAsAdminWithGoogle = async () => {
@@ -520,6 +535,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         needsPinVerification,
         pinGateNotice,
         signInWithPin,
+        verifyPortalPin,
+        completePortalPinLogin,
         signInAsAdminWithGoogle,
         verifySubmittedPin,
         signOut,

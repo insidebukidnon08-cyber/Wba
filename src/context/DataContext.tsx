@@ -922,16 +922,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         await deleteDoc(doc(db, 'pinPasses', oldPinHash)).catch(() => {});
       }
 
-      if (isEdit) {
-        await updateDoc(doc(db, 'authorizedAccounts', emailId), {
+      const targetDocRef = doc(db, 'authorizedAccounts', emailId);
+      const targetDocSnap = await getDoc(targetDocRef);
+      const docAlreadyExists = targetDocSnap.exists() || Boolean(existingAcct);
+
+      if (docAlreadyExists || isEdit) {
+        await updateDoc(targetDocRef, {
           ...normalizedPayload,
           updatedAt: serverTimestamp(),
         });
       } else {
-        await setDoc(doc(db, 'authorizedAccounts', emailId), {
+        await setDoc(targetDocRef, {
           ...normalizedPayload,
           email: emailId,
-          createdBy: acct.createdBy,
+          createdBy: acct.createdBy || userProfile?.email || 'insidebukidnon08@gmail.com',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });

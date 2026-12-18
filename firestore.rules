@@ -149,8 +149,9 @@ service cloud.firestore {
     }
 
     function isValidAuthorizedAccountUpdate(data) {
-      return data.keys().hasAll(['displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'updatedAt'])
-        && data.keys().hasOnly(['displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'facePhotoDataUrl', 'requireFaceVerification', 'pinHash', 'active', 'updatedAt'])
+      return data.keys().hasAll(['email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'facePhotoDataUrl', 'requireFaceVerification', 'pinHash', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.role in ['admin', 'school_head', 'registrar', 'teacher', 'parent', 'student']
         && data.assignedSection is string && data.assignedSection.size() <= 60
@@ -163,6 +164,8 @@ service cloud.firestore {
         && (!('facePhotoDataUrl' in data) || (data.facePhotoDataUrl is string && data.facePhotoDataUrl.size() <= 200000))
         && (!('requireFaceVerification' in data) || data.requireFaceVerification is bool)
         && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128))
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
         && data.active is bool
         && data.updatedAt == request.time;
     }

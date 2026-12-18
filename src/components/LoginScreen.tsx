@@ -1,22 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
-  AlertCircle,
-  ArrowRight,
-  ExternalLink,
+  Check,
+  X,
   KeyRound,
+  ShieldAlert,
+  Loader2,
   Lock,
-  LogOut,
-  RefreshCw,
-  ShieldCheck,
-  Send,
-  Phone,
-  Mail,
+  ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { normalizePin } from '../lib/pinAuth';
-import { ROLE_LABELS } from '../types/sdms';
-import { collection, getDocs, query, limit } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import type { PinPass } from '../types/sdms';
 
 const WBA_LOGO = '/assets/aistudio/unnamed_fe90b3a2.webp';
 const FIREBASE_AUTH_PROVIDERS_URL =
@@ -25,75 +19,113 @@ const FIREBASE_AUTH_PROVIDERS_URL =
 export function LoginScreen() {
   const {
     accessStatus,
-    authError,
     anonymousAuthDisabled,
-    userProfile,
     firebaseUser,
     needsPinVerification,
     pinGateNotice,
-    signInWithPin,
+    verifyPortalPin,
+    completePortalPinLogin,
     signInAsAdminWithGoogle,
     verifySubmittedPin,
     signOut,
-    refreshProfile,
   } = useAuth();
 
-  const [identifier, setIdentifier] = useState('');
-  const [pinSentNotice, setPinSentNotice] = useState<string | null>(null);
-  const [pinInput, setPinInput] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [pin, setPin] = useState('');
+  const [verifyState, setVerifyState] = useState<'input' | 'verifying' | 'success' | 'wrong'>('input');
+  const [verifiedAccount, setVerifiedAccount] = useState<PinPass | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string>('');
+  const [adminMode, setAdminMode] = useState(false);
   const [adminSigningIn, setAdminSigningIn] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [completing, setCompleting] = useState(false);
 
-  const handleRequestPin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    const cleanId = identifier.trim().toLowerCase();
-    if (!cleanId) {
-      setLocalError('Please enter your Google Account email or Mobile Number.');
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // Auto-focus input when in input mode
+  useEffect(() => {
+    if (verifyState === 'input') {
+      const timer = setTimeout(() => {
+        inputRef.current?.focus();
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [verifyState]);
+
+  // Handle PIN verification
+  const handleVerify = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanPin = pin.trim();
+    if (cleanPin.length < 4) {
+      setErrorMessage('Please enter your 4 to 8 digit Portal PIN.');
+      setVerifyState('wrong');
       return;
     }
 
-    setSubmitting(true);
-    try {
-      // Query authorizedAccounts to find matching email or contactNumber
-      const acctSnap = await getDocs(query(collection(db, 'authorizedAccounts'), limit(150)));
-      const accounts = acctSnap.docs.map((d) => d.data());
-      const found = accounts.find(
-        (a: any) =>
-          (a.email && a.email.toLowerCase() === cleanId) ||
-          (a.contactNumber && a.contactNumber.replace(/[^0-9]/g, '').includes(cleanId.replace(/[^0-9]/g, ''))),
-      );
+    setVerifyState('verifying');
+    setErrorMessage('');
 
-      if (found) {
-        setPinSentNotice(`PIN successfully sent via SMS / Email to ${found.email || cleanId}! (Assigned Portal PIN is ready for login below).`);
+    try {
+      if (needsPinVerification) {
+        // Active session waiting for PIN unlock
+        const res = await verifySubmittedPin(cleanPin);
+        if (res.ok) {
+          setVerifyState('success');
+        } else {
+          setErrorMessage(res.message || 'Incorrect PIN. Please enter the PIN assigned by the Administrator.');
+          setVerifyState('wrong');
+        }
       } else {
-        setPinSentNotice(`PIN request processed for ${cleanId}. If registered, your Portal PIN has been dispatched.`);
+        // Pure PIN portal sign-in
+        const res = await verifyPortalPin(cleanPin);
+        if (res.ok && res.account) {
+          setVerifiedAccount(res.account);
+          setVerifyState('success');
+        } else {
+          setErrorMessage(res.message || 'Incorrect PIN. The entered PIN was not found or is not registered.');
+          setVerifyState('wrong');
+        }
       }
-    } catch {
-      setPinSentNotice(`PIN dispatch request sent for ${cleanId}.`);
-    } finally {
-      setSubmitting(false);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'PIN verification failed. Please try again.');
+      setVerifyState('wrong');
     }
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    if (pinInput.length < 4) {
-      setLocalError('Please enter your 4 to 8 digit Portal PIN.');
-      return;
-    }
-    setSubmitting(true);
+  // Handle Continue button click on Success card (matches user reference image)
+  const handleContinue = async () => {
+    setCompleting(true);
     try {
-      await signInWithPin(pinInput);
+      if (!needsPinVerification) {
+        await completePortalPinLogin();
+      }
+      // If needsPinVerification, verifying already unlocked the session in AuthContext
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to complete sign-in.');
+      setVerifyState('wrong');
     } finally {
-      setSubmitting(false);
+      setCompleting(false);
+    }
+  };
+
+  // Handle WRONG PIN button click to reset and try again
+  const handleReset = () => {
+    setPin('');
+    setErrorMessage('');
+    setVerifiedAccount(null);
+    setVerifyState('input');
+  };
+
+  // Keypad button click
+  const handleKeypadPress = (val: string) => {
+    if (val === 'clear') {
+      setPin('');
+    } else if (val === 'backspace') {
+      setPin((prev) => prev.slice(0, -1));
+    } else if (pin.length < 8) {
+      setPin((prev) => normalizePin(prev + val));
     }
   };
 
   const handleAdminGoogleSignIn = async () => {
-    setLocalError(null);
     setAdminSigningIn(true);
     try {
       await signInAsAdminWithGoogle();
@@ -102,39 +134,23 @@ export function LoginScreen() {
     }
   };
 
-  const handleUnlockPinSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    setSubmitting(true);
-    try {
-      const res = await verifySubmittedPin(pinInput);
-      if (!res.ok) {
-        setLocalError(res.message);
-      } else {
-        setPinInput('');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   if (accessStatus === 'loading') {
     return (
-      <div className="min-h-screen bg-[#f4f6f9] flex flex-col items-center justify-center p-6">
-        <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shadow-sm mb-4 animate-pulse">
+      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-6">
+        <div className="w-20 h-20 rounded-2xl bg-white border border-slate-200 p-2 flex items-center justify-center shadow-sm mb-4 animate-pulse">
           <img src={WBA_LOGO} alt="WESTERN BUKIDNON ACADEMY, INC." className="w-full h-full object-contain" />
         </div>
-        <p className="text-sm font-medium text-slate-600">Verifying Western Bukidnon Academy credentials...</p>
+        <p className="text-sm font-medium text-slate-600">Verifying Western Bukidnon Academy portal...</p>
       </div>
     );
   }
 
   if (accessStatus === 'unauthorized' || accessStatus === 'inactive') {
     return (
-      <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-6">
-        <div className="max-w-lg w-full bg-white rounded-2xl border border-slate-200 shadow-lg p-8 text-center space-y-5">
-          <div className="mx-auto w-14 h-14 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-            <Lock className="w-7 h-7" />
+      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-100 shadow-xl p-8 text-center space-y-6">
+          <div className="mx-auto w-16 h-16 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center ring-8 ring-amber-50/50">
+            <Lock className="w-8 h-8" />
           </div>
           <h1 className="text-xl font-bold text-slate-900">
             {accessStatus === 'inactive' ? 'Account Deactivated' : 'Authorization Required'}
@@ -142,273 +158,268 @@ export function LoginScreen() {
           <p className="text-sm text-slate-600 leading-relaxed">
             {accessStatus === 'inactive'
               ? 'Your school portal account is currently deactivated. Please contact the School Administrator to reactivate your access.'
-              : 'Public registration is disabled for learner data privacy. Please log in using a Portal PIN assigned by the School Administrator.'}
+              : 'Please enter a valid Portal PIN assigned by the School Administrator.'}
           </p>
           {firebaseUser?.email && (
-            <p className="text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700">
-              Signed in as: {firebaseUser.email}
+            <p className="text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-700">
+              Account: {firebaseUser.email}
             </p>
           )}
           <button
             type="button"
             onClick={() => void signOut()}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#5b46f6] hover:bg-[#4a37d9] text-white text-sm font-medium transition-colors"
+            className="w-full py-3.5 px-6 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-semibold text-sm transition-all shadow-md"
           >
-            <LogOut className="w-4 h-4" />
-            Return to PIN Log-In
+            Return to PIN Entry
           </button>
         </div>
       </div>
     );
   }
 
-  if (needsPinVerification && userProfile) {
-    const hasAdminPin = Boolean(userProfile.pinHash && userProfile.pinHash.length >= 32);
+  // Card background container
+  return (
+    <div className="min-h-screen bg-[#f1f5f9] flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
+      {/* 1. SUCCESS CARD: Exact match to user attachment IMG_20261218_134045_32d59f70.jpg */}
+      {verifyState === 'success' && (
+        <div className="max-w-sm w-full bg-white rounded-[32px] border border-slate-100 shadow-2xl p-8 sm:p-10 text-center space-y-7 animate-in fade-in zoom-in-95 duration-200">
+          {/* Centered green circle with white checkmark */}
+          <div className="w-16 h-16 rounded-full bg-[#16a34a] text-white flex items-center justify-center mx-auto shadow-md ring-8 ring-emerald-50">
+            <Check className="w-8 h-8 stroke-[3.5]" />
+          </div>
 
-    return (
-      <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-4 sm:p-6">
-        <div className="max-w-4xl w-full bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-          <div className="lg:col-span-5 bg-[#064e3b] text-white p-8 flex flex-col justify-between space-y-6">
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <img src={WBA_LOGO} alt="WBA Logo" className="w-12 h-12 rounded-xl bg-white p-1 object-contain shrink-0" />
-                <div>
-                  <p className="text-[11px] font-semibold text-emerald-200 tracking-wider">PORTAL PIN SECURITY</p>
-                  <p className="text-sm font-bold leading-snug">WESTERN BUKIDNON ACADEMY, INC.</p>
-                </div>
+          {/* Verification Complete! heading */}
+          <div className="space-y-1.5">
+            <h2 className="text-2xl font-bold text-[#16a34a] tracking-tight">
+              Verification Complete!
+            </h2>
+            <p className="text-sm text-slate-500 font-normal">
+              Your account has been verified successfully.
+            </p>
+          </div>
+
+          {/* Account Details if present */}
+          {verifiedAccount && (
+            <div className="py-2.5 px-4 bg-slate-50 rounded-2xl border border-slate-100 text-left text-xs space-y-0.5">
+              <p className="font-semibold text-slate-800 truncate">{verifiedAccount.displayName}</p>
+              <p className="text-slate-500 font-mono text-[11px] truncate">{verifiedAccount.email}</p>
+              <span className="inline-block px-2 py-0.5 mt-1 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase tracking-wider">
+                {verifiedAccount.role}
+              </span>
+            </div>
+          )}
+
+          {/* Rounded blue Continue button */}
+          <button
+            type="button"
+            onClick={() => void handleContinue()}
+            disabled={completing}
+            className="w-full py-3.5 px-6 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] active:bg-[#1e40af] text-white font-semibold text-base shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-75 cursor-pointer"
+          >
+            {completing ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>Entering Portal...</span>
+              </>
+            ) : (
+              <span>Continue</span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* 2. WRONG CARD: Prominent red WRONG PIN - TRY AGAIN button */}
+      {verifyState === 'wrong' && (
+        <div className="max-w-sm w-full bg-white rounded-[32px] border border-slate-100 shadow-2xl p-8 sm:p-10 text-center space-y-7 animate-in fade-in zoom-in-95 duration-200">
+          {/* Centered red circle with white X */}
+          <div className="w-16 h-16 rounded-full bg-rose-600 text-white flex items-center justify-center mx-auto shadow-md ring-8 ring-rose-50">
+            <X className="w-8 h-8 stroke-[3.5]" />
+          </div>
+
+          {/* Verification Failed heading */}
+          <div className="space-y-1.5">
+            <h2 className="text-2xl font-bold text-rose-600 tracking-tight">
+              Verification Failed
+            </h2>
+            <p className="text-sm text-slate-500 font-normal leading-relaxed">
+              {errorMessage || 'The PIN you entered is incorrect or not registered by the School Administrator.'}
+            </p>
+          </div>
+
+          {/* WRONG PIN - TRY AGAIN button */}
+          <button
+            type="button"
+            onClick={handleReset}
+            className="w-full py-3.5 px-6 rounded-full bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white font-bold text-base shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer uppercase tracking-wider"
+          >
+            WRONG PIN — TRY AGAIN
+          </button>
+        </div>
+      )}
+
+      {/* 3. INITIAL SCREEN: ONLY THE LOGO AND THE PIN INPUT */}
+      {(verifyState === 'input' || verifyState === 'verifying') && (
+        <div className="max-w-sm w-full bg-white rounded-[32px] border border-slate-100 shadow-2xl p-8 sm:p-10 text-center space-y-7 animate-in fade-in duration-200">
+          {/* School Logo only */}
+          <div className="space-y-3">
+            <div className="w-24 h-24 mx-auto rounded-3xl p-2.5 bg-white shadow-md border border-slate-100 flex items-center justify-center">
+              <img
+                src={WBA_LOGO}
+                alt="Western Bukidnon Academy, Inc."
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div className="space-y-0.5">
+              <h1 className="text-base font-bold text-slate-800 tracking-tight">
+                WESTERN BUKIDNON ACADEMY, INC.
+              </h1>
+              <p className="text-xs text-slate-400 font-medium">
+                Enter your Administrator-assigned PIN
+              </p>
+            </div>
+          </div>
+
+          {pinGateNotice && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 text-left">
+              {pinGateNotice}
+            </div>
+          )}
+
+          {anonymousAuthDisabled && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-left space-y-2">
+              <div className="flex items-center gap-2 text-amber-800 font-semibold text-xs">
+                <ShieldAlert className="w-4 h-4 text-amber-600" />
+                <span>Anonymous Sign-in Required</span>
               </div>
-              <h1 className="text-lg font-bold leading-snug">Enter Your Administrator-Added PIN</h1>
-              <p className="text-xs text-emerald-100/90 leading-relaxed">
-                {userProfile.role === 'student'
-                  ? 'Enter the PIN assigned by your School Administrator to view your personal attendance, grades, SF9 report card, and school records.'
-                  : 'Enter the Portal PIN assigned to your account by the School Administrator to unlock the portal.'}
+              <p className="text-[11px] text-amber-700 leading-relaxed">
+                To sign in with pure PIN, please enable <strong>Anonymous</strong> under Sign-in providers in your Firebase Authentication Console.
+              </p>
+              <a
+                href={FIREBASE_AUTH_PROVIDERS_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-900 underline"
+              >
+                Open Firebase Auth Providers
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
+
+          {/* PIN Input Form */}
+          <form onSubmit={(e) => void handleVerify(e)} className="space-y-5">
+            <div className="space-y-2">
+              <input
+                ref={inputRef}
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="one-time-code"
+                required
+                maxLength={8}
+                value={pin}
+                onChange={(e) => setPin(normalizePin(e.target.value))}
+                placeholder="••••••"
+                disabled={verifyState === 'verifying'}
+                className="w-full py-3 px-4 text-center text-3xl font-mono font-bold tracking-[0.45em] rounded-2xl border-2 border-slate-200 focus:border-[#2563eb] focus:ring-4 focus:ring-blue-100 outline-none transition-all placeholder:text-slate-300 disabled:opacity-50"
+              />
+              <p className="text-[11px] text-slate-400 font-medium">
+                {pin.length > 0 ? `${pin.length} digits entered` : '4 to 8 digits'}
               </p>
             </div>
 
-            <div className="bg-[#053f30] border border-emerald-700/50 rounded-xl p-3.5 text-xs space-y-1">
-              <p className="font-semibold text-white">{userProfile.displayName}</p>
-              <p className="font-mono text-emerald-200 truncate">{userProfile.email}</p>
-              <p className="text-emerald-100/80">{ROLE_LABELS[userProfile.role]}</p>
-            </div>
-          </div>
-
-          <div className="lg:col-span-7 p-8 flex flex-col justify-center space-y-5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-[#5b46f6]/10 text-[#5b46f6] flex items-center justify-center">
-                  <KeyRound className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">PIN Verification</h2>
-                  <p className="text-xs text-slate-500">Only PINs added in User &amp; System Admin are accepted</p>
-                </div>
-              </div>
+            {/* Quick Numeric Keypad for convenience on touch & mobile */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  onClick={() => handleKeypadPress(digit)}
+                  disabled={verifyState === 'verifying'}
+                  className="py-3 rounded-2xl bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-lg font-bold font-mono transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {digit}
+                </button>
+              ))}
               <button
                 type="button"
-                onClick={() => void signOut()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                onClick={() => handleKeypadPress('clear')}
+                disabled={verifyState === 'verifying' || pin.length === 0}
+                className="py-3 rounded-2xl bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-400 text-xs font-semibold uppercase transition-colors disabled:opacity-40 cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => handleKeypadPress('0')}
+                disabled={verifyState === 'verifying'}
+                className="py-3 rounded-2xl bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-lg font-bold font-mono transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                onClick={() => handleKeypadPress('backspace')}
+                disabled={verifyState === 'verifying' || pin.length === 0}
+                className="py-3 rounded-2xl bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-500 text-sm font-semibold transition-colors disabled:opacity-40 cursor-pointer flex items-center justify-center"
+                aria-label="Backspace"
+              >
+                ⌫
               </button>
             </div>
 
-            {(localError || pinGateNotice) && (
-              <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{localError ?? pinGateNotice}</span>
-              </div>
-            )}
+            {/* Verify PIN button */}
+            <button
+              type="submit"
+              disabled={verifyState === 'verifying' || pin.length < 4}
+              className="w-full py-3.5 px-6 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] active:bg-[#1e40af] text-white font-semibold text-base shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
+            >
+              {verifyState === 'verifying' ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>Verifying PIN...</span>
+                </>
+              ) : (
+                <>
+                  <KeyRound className="w-4 h-4" />
+                  <span>Verify PIN</span>
+                </>
+              )}
+            </button>
+          </form>
 
-            {hasAdminPin ? (
-              <form onSubmit={(e) => void handleUnlockPinSubmit(e)} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Portal Login PIN (4–8 digits)
-                  </label>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    autoFocus
-                    required
-                    maxLength={8}
-                    value={pinInput}
-                    onChange={(e) => setPinInput(normalizePin(e.target.value))}
-                    placeholder="••••••"
-                    className="w-full px-4 py-3 rounded-xl border border-slate-300 text-center text-2xl tracking-[0.5em] font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#5b46f6]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submitting || pinInput.length < 4}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#064e3b] hover:bg-[#053f30] text-white text-sm font-semibold transition-colors disabled:opacity-50"
-                >
-                  <span>{submitting ? 'Verifying PIN...' : 'Verify PIN & Enter Portal'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
+          {/* Subtle emergency Admin login toggle */}
+          <div className="pt-2 border-t border-slate-100">
+            {!adminMode ? (
+              <button
+                type="button"
+                onClick={() => setAdminMode(true)}
+                className="text-[11px] text-slate-400 hover:text-slate-600 transition-colors"
+              >
+                School Administrator Google Setup
+              </button>
             ) : (
-              <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
-                <Lock className="w-8 h-8 text-amber-600 mx-auto" />
-                <p className="text-sm font-semibold text-slate-800">PIN Not Yet Assigned</p>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Please contact the School Administrator to add a Portal PIN for <strong>{userProfile.email}</strong> in User &amp; System Admin.
-                </p>
+              <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={() => void refreshProfile()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#5b46f6] text-white text-xs font-semibold hover:bg-[#4a37d9]"
+                  disabled={adminSigningIn}
+                  onClick={() => void handleAdminGoogleSignIn()}
+                  className="w-full py-2.5 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Check PIN Status
+                  {adminSigningIn ? 'Connecting to Google...' : 'Sign in as Admin (insidebukidnon08@gmail.com)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminMode(false)}
+                  className="text-[10px] text-slate-400 hover:text-slate-600 block mx-auto"
+                >
+                  Cancel Admin Setup
                 </button>
               </div>
             )}
           </div>
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-4 sm:p-6">
-      <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
-        {/* Left Institutional Column */}
-        <div className="lg:col-span-6 bg-[#064e3b] text-white p-7 sm:p-10 flex flex-col justify-between space-y-8">
-          <div className="space-y-4">
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-white p-1.5 flex items-center justify-center shrink-0 shadow-md">
-                <img
-                  src={WBA_LOGO}
-                  alt="WESTERN BUKIDNON ACADEMY, INC. Logo"
-                  className="w-full h-full object-contain"
-                />
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold text-emerald-200 tracking-wider">EST. 1994 · OFFICIAL SCHOOL PORTAL</p>
-                <p className="text-base sm:text-lg font-bold tracking-tight leading-snug">
-                  WESTERN BUKIDNON ACADEMY, INC.
-                </p>
-                <p className="text-xs text-emerald-100/85 mt-0.5">
-                  School Principal: JOSEFINA S. VALENDEZ
-                </p>
-              </div>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-bold leading-tight">
-              Kindergarten to Senior High School Data Management System
-            </h1>
-            <p className="text-sm text-emerald-100/90 leading-relaxed">
-              Enter your Google Account email or Mobile Number to request your Portal PIN, then sign in securely.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3 text-xs text-emerald-200 bg-[#053f30] border border-emerald-700/60 rounded-xl p-3.5">
-            <ShieldCheck className="w-5 h-5 shrink-0 text-emerald-300" />
-            <span>Secure authentication via Google Account or Mobile Number with dispatched Portal PIN verification.</span>
-          </div>
-        </div>
-
-        {/* Right Google/Mobile PIN Request & Log-In Panel */}
-        <div className="lg:col-span-6 p-7 sm:p-10 flex flex-col justify-center space-y-5">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-[#064e3b]">
-              <KeyRound className="w-3.5 h-3.5" />
-              GOOGLE ACCOUNT / MOBILE PIN SIGN-IN
-            </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900">Request PIN &amp; Log In</h2>
-            <p className="text-xs sm:text-sm text-slate-500">
-              Enter your Google Account email or Mobile Number to request your Portal PIN, then enter your PIN below.
-            </p>
-          </div>
-
-          {(localError || authError) && (
-            <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{localError ?? authError}</span>
-            </div>
-          )}
-
-          {pinSentNotice && (
-            <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
-              <Send className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
-              <span>{pinSentNotice}</span>
-            </div>
-          )}
-
-          {/* Step 1: Request PIN by Google Account or Mobile Number */}
-          <form onSubmit={(e) => void handleRequestPin(e)} className="space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Google Account Email or Mobile Number
-              </label>
-              <div className="relative">
-                <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
-                  <Mail className="w-4 h-4" />
-                </span>
-                <input
-                  type="text"
-                  required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="name@gmail.com or 0917XXXXXXX"
-                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#5b46f6]"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={submitting || !identifier.trim()}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs transition-colors disabled:opacity-50"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>Request / Send PIN via SMS &amp; Email</span>
-            </button>
-          </form>
-
-          {/* Step 2: Enter PIN to Sign In */}
-          <form onSubmit={(e) => void handleLoginSubmit(e)} className="space-y-3 pt-2 border-t border-slate-100">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Enter Dispatched Portal PIN (4–8 digits)
-              </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                required
-                maxLength={8}
-                value={pinInput}
-                onChange={(e) => setPinInput(normalizePin(e.target.value))}
-                placeholder="••••••"
-                className="w-full px-4 py-3 rounded-xl border border-slate-300 text-center text-xl tracking-[0.4em] font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#5b46f6]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting || pinInput.length < 4}
-              className="w-full flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl bg-[#5b46f6] hover:bg-[#4a37d9] text-white font-semibold text-sm shadow-sm transition-colors disabled:opacity-50"
-            >
-              <KeyRound className="w-4 h-4" />
-              <span>{submitting ? 'Signing In...' : 'Log In with PIN'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-
-          <div className="pt-2 border-t border-slate-100 flex flex-col items-center gap-2 text-center">
-            <button
-              type="button"
-              disabled={adminSigningIn}
-              onClick={() => void handleAdminGoogleSignIn()}
-              className="text-xs font-medium text-slate-500 hover:text-[#064e3b] underline underline-offset-2 disabled:opacity-50"
-            >
-              {adminSigningIn ? 'Signing in...' : 'School Administrator First-Time Setup (Google Sign-In)'}
-            </button>
-            <p className="text-[11px] text-slate-400">
-              Sessions expire automatically after 30 minutes of inactivity.
-            </p>
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -23,6 +23,8 @@ import { TeacherIdGeneratorModule } from './modules/TeacherIdGeneratorModule';
 import { UserManagementModule } from './modules/UserManagementModule';
 import { CertificateGeneratorModule } from './modules/CertificateGeneratorModule';
 import { TeacherAssignmentModule } from './modules/TeacherAssignmentModule';
+import { TeacherPortalLayout } from './components/TeacherPortalLayout';
+import { StudentPortalLayout } from './components/StudentPortalLayout';
 import type { ModuleId } from './types/sdms';
 
 function AuthenticatedWorkspace() {
@@ -81,6 +83,29 @@ function AuthenticatedWorkspace() {
     }
   };
 
+  // 1. TEACHER: Welcoming Faculty Home Portal layout (no sidebar / not just side-side)
+  if (userProfile.role === 'teacher') {
+    return (
+      <TeacherPortalLayout
+        activeModule={effectiveModule}
+        onSelectModule={setActiveModule}
+        renderModule={renderModule}
+      />
+    );
+  }
+
+  // 2. STUDENT / PARENT: Welcoming Learner Home Portal layout (no sidebar / not just side-side)
+  if (userProfile.role === 'student' || userProfile.role === 'parent') {
+    return (
+      <StudentPortalLayout
+        activeModule={effectiveModule}
+        onSelectModule={setActiveModule}
+        renderModule={renderModule}
+      />
+    );
+  }
+
+  // 3. ADMIN / SCHOOL HEAD / REGISTRAR: Keep the original sidebar + topbar workspace
   return (
     <div className="min-h-screen flex bg-[#f4f6f9] text-slate-900">
       <Sidebar
