@@ -1,0 +1,415 @@
+{
+  "entities": {
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "Global school identity, header, principal, and ID card styling configuration.",
+      "type": "object",
+      "properties": {
+        "schoolName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "schoolId": { "type": "string", "maxLength": 30 },
+        "schoolAddress": { "type": "string", "maxLength": 200 },
+        "division": { "type": "string", "maxLength": 120 },
+        "region": { "type": "string", "maxLength": 120 },
+        "schoolHeadName": { "type": "string", "maxLength": 120 },
+        "schoolHeadTitle": { "type": "string", "maxLength": 80 },
+        "currentSchoolYear": { "type": "string", "pattern": "^\\d{4}-\\d{4}$", "maxLength": 20 },
+        "logoDataUrl": { "type": "string", "maxLength": 200000 },
+        "idThemeColor": { "type": "string", "maxLength": 20 },
+        "idTemplateStyle": { "type": "string", "enum": ["malaya", "aroroy"], "maxLength": 20 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolName", "currentSchoolYear", "idThemeColor", "idTemplateStyle", "updatedAt"]
+    },
+    "AuthorizedAccount": {
+      "title": "AuthorizedAccount",
+      "description": "Admin-provisioned authorized email, role, and faculty face verification entry.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "school_head", "registrar", "teacher", "parent", "student"], "maxLength": 30 },
+        "assignedSection": { "type": "string", "maxLength": 60 },
+        "linkedLearnerId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 40 },
+        "position": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "assignedGrade": { "type": "string", "maxLength": 30 },
+        "contactNumber": { "type": "string", "maxLength": 30 },
+        "facePhotoDataUrl": { "type": "string", "maxLength": 200000 },
+        "requireFaceVerification": { "type": "boolean" },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile synchronized on login with faculty face verification state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "school_head", "registrar", "teacher", "parent", "student"], "maxLength": 30 },
+        "assignedSection": { "type": "string", "maxLength": 60 },
+        "linkedLearnerId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 40 },
+        "position": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "assignedGrade": { "type": "string", "maxLength": 30 },
+        "contactNumber": { "type": "string", "maxLength": 30 },
+        "facePhotoDataUrl": { "type": "string", "maxLength": 200000 },
+        "requireFaceVerification": { "type": "boolean" },
+        "faceVerified": { "type": "boolean" },
+        "lastFaceCaptureDataUrl": { "type": "string", "maxLength": 200000 },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "pinVerified": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "PinPass": {
+      "title": "PinPass",
+      "description": "Hashed admin-issued Portal PIN credential mapping for PIN-only login.",
+      "type": "object",
+      "properties": {
+        "pinHash": { "type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "school_head", "registrar", "teacher", "parent", "student"], "maxLength": 30 },
+        "assignedSection": { "type": "string", "maxLength": 60 },
+        "linkedLearnerId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 40 },
+        "position": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "assignedGrade": { "type": "string", "maxLength": 30 },
+        "contactNumber": { "type": "string", "maxLength": 30 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pinHash", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Personnel": {
+      "title": "Personnel",
+      "description": "Teaching and non-teaching school personnel directory.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Teaching", "Non-Teaching"], "maxLength": 30 },
+        "position": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "assignedGrade": { "type": "string", "maxLength": 30 },
+        "assignedSection": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 128 },
+        "contactNumber": { "type": "string", "maxLength": 30 },
+        "facePhotoDataUrl": { "type": "string", "maxLength": 200000 },
+        "status": { "type": "string", "enum": ["Active", "On Leave", "Inactive"], "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "fullName", "category", "position", "status", "createdAt", "updatedAt"]
+    },
+    "Learner": {
+      "title": "Learner",
+      "description": "Centralized learner registry record.",
+      "type": "object",
+      "properties": {
+        "lrn": { "type": "string", "pattern": "^[0-9]{12}$", "maxLength": 20 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "middleName": { "type": "string", "maxLength": 60 },
+        "extensionName": { "type": "string", "maxLength": 20 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "photoDataUrl": { "type": "string", "maxLength": 250000 },
+        "dateOfBirth": { "type": "string", "maxLength": 20 },
+        "age": { "type": "integer" },
+        "gender": { "type": "string", "enum": ["Male", "Female"], "maxLength": 10 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "section": { "type": "string", "maxLength": 60 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "trackStrand": { "type": "string", "maxLength": 80 },
+        "curriculum": { "type": "string", "maxLength": 120 },
+        "adviserName": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 200 },
+        "parentGuardianName": { "type": "string", "maxLength": 120 },
+        "parentGuardianRelation": { "type": "string", "maxLength": 40 },
+        "emergencyContact": { "type": "string", "maxLength": 40 },
+        "enrollmentStatus": { "type": "string", "enum": ["Enrolled", "Pending", "Transferred Out", "Dropped", "Archived"], "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lrn", "lastName", "firstName", "fullName", "dateOfBirth", "age", "gender", "gradeLevel", "section", "schoolYear", "enrollmentStatus", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance status per learner.",
+      "type": "object",
+      "properties": {
+        "learnerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "lrn": { "type": "string", "maxLength": 20 },
+        "learnerName": { "type": "string", "maxLength": 160 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "section": { "type": "string", "maxLength": 60 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "date": { "type": "string", "maxLength": 20 },
+        "month": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["Present", "Absent", "Late", "Excused"], "maxLength": 20 },
+        "remarks": { "type": "string", "maxLength": 250 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["learnerId", "learnerName", "gradeLevel", "section", "schoolYear", "date", "month", "status", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "GradeRecord": {
+      "title": "GradeRecord",
+      "description": "Quarterly grades and final average per learner and subject.",
+      "type": "object",
+      "properties": {
+        "learnerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "lrn": { "type": "string", "maxLength": 20 },
+        "learnerName": { "type": "string", "maxLength": 160 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "section": { "type": "string", "maxLength": 60 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "q1": { "type": "number" },
+        "q2": { "type": "number" },
+        "q3": { "type": "number" },
+        "q4": { "type": "number" },
+        "finalRating": { "type": "number" },
+        "remarks": { "type": "string", "enum": ["Passed", "Failed", "Incomplete"], "maxLength": 20 },
+        "encodedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["learnerId", "learnerName", "gradeLevel", "section", "schoolYear", "subject", "remarks", "encodedBy", "createdAt", "updatedAt"]
+    },
+    "HealthRecord": {
+      "title": "HealthRecord",
+      "description": "BMI and Height-for-Age nutrition monitoring measurement.",
+      "type": "object",
+      "properties": {
+        "learnerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "lrn": { "type": "string", "maxLength": 20 },
+        "learnerName": { "type": "string", "maxLength": 160 },
+        "gender": { "type": "string", "enum": ["Male", "Female"], "maxLength": 10 },
+        "ageYears": { "type": "number" },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "section": { "type": "string", "maxLength": 60 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "heightCm": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "bmi": { "type": "number" },
+        "bmiStatus": { "type": "string", "enum": ["Severely Wasted", "Wasted", "Normal", "Overweight", "Obese"], "maxLength": 30 },
+        "hfaStatus": { "type": "string", "enum": ["Severely Stunted", "Stunted", "Normal", "Tall"], "maxLength": 30 },
+        "monitoringDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["learnerId", "learnerName", "gender", "ageYears", "gradeLevel", "section", "schoolYear", "heightCm", "weightKg", "bmi", "bmiStatus", "hfaStatus", "monitoringDate", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "BookIssue": {
+      "title": "BookIssue",
+      "description": "Learner textbook issuance and return record for SF3.",
+      "type": "object",
+      "properties": {
+        "learnerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "learnerName": { "type": "string", "maxLength": 160 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "section": { "type": "string", "maxLength": 60 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "bookTitle": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "dateIssued": { "type": "string", "maxLength": 20 },
+        "dateReturned": { "type": "string", "maxLength": 20 },
+        "condition": { "type": "string", "enum": ["Good", "Damaged", "Lost"], "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Issued", "Returned"], "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["learnerId", "learnerName", "gradeLevel", "section", "schoolYear", "bookTitle", "subject", "dateIssued", "condition", "status", "createdAt", "updatedAt"]
+    },
+    "LearnerRequirement": {
+      "title": "LearnerRequirement",
+      "description": "Learner document requirement and teacher remark.",
+      "type": "object",
+      "properties": {
+        "learnerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "lrn": { "type": "string", "maxLength": 20 },
+        "learnerName": { "type": "string", "maxLength": 160 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "section": { "type": "string", "maxLength": 60 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "documentName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Submitted", "Pending"], "maxLength": 20 },
+        "teacherRemark": { "type": "string", "maxLength": 500 },
+        "note": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["learnerId", "learnerName", "gradeLevel", "section", "schoolYear", "documentName", "status", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "LearningResource": {
+      "title": "LearningResource",
+      "description": "Digital learning material in resource library.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileType": { "type": "string", "enum": ["PDF", "DOCX", "PPTX", "XLSX", "IMAGE", "OTHER"], "maxLength": 20 },
+        "fileSizeBytes": { "type": "integer" },
+        "fileDataUrl": { "type": "string", "maxLength": 650000 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "gradeLevel", "subject", "schoolYear", "fileName", "fileType", "fileSizeBytes", "uploadedBy", "createdAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "School calendar event, exam schedule, holiday, or announcement.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["School Event", "Examination", "Holiday", "Announcement"], "maxLength": 30 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "description": { "type": "string", "maxLength": 500 },
+        "location": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "startDate", "endDate", "createdBy", "createdAt"]
+    },
+    "GeneratedForm": {
+      "title": "GeneratedForm",
+      "description": "Audit log of generated official school forms and automated documents.",
+      "type": "object",
+      "properties": {
+        "formType": { "type": "string", "enum": ["SF1", "SF2", "SF3", "SF4", "SF5", "SF6", "SF7", "SF8", "SF9", "SF10", "CERTIFICATE", "CLEARANCE"], "maxLength": 30 },
+        "title": { "type": "string", "maxLength": 180 },
+        "schoolYear": { "type": "string", "maxLength": 20 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "section": { "type": "string", "maxLength": 60 },
+        "learnerId": { "type": "string", "maxLength": 128 },
+        "learnerName": { "type": "string", "maxLength": 160 },
+        "generatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["formType", "title", "schoolYear", "generatedBy", "createdAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Database backup snapshot metadata and structured payload.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "maxLength": 160 },
+        "backupType": { "type": "string", "enum": ["Manual", "Scheduled"], "maxLength": 20 },
+        "recordCount": { "type": "integer" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "snapshot": { "type": "object" }
+      },
+      "required": ["label", "backupType", "recordCount", "createdBy", "createdAt", "snapshot"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "System security and activity log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 30 },
+        "action": { "type": "string", "maxLength": 80 },
+        "module": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "module", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/schoolSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "School profile and ID styling configuration."
+    },
+    "/authorizedAccounts/{emailId}": {
+      "schema": { "$ref": "#/entities/AuthorizedAccount" },
+      "description": "Admin-managed authorized account invitations and role assignments."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Active authenticated user profiles."
+    },
+    "/pinPasses/{pinHash}": {
+      "schema": { "$ref": "#/entities/PinPass" },
+      "description": "Admin-issued hashed PIN passes for direct PIN login without Google sign-in."
+    },
+    "/personnel/{personnelId}": {
+      "schema": { "$ref": "#/entities/Personnel" },
+      "description": "Teaching and non-teaching personnel directory."
+    },
+    "/learners/{learnerId}": {
+      "schema": { "$ref": "#/entities/Learner" },
+      "description": "Centralized learner registry."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily learner attendance logs."
+    },
+    "/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/GradeRecord" },
+      "description": "Quarterly grades per learner and subject."
+    },
+    "/healthRecords/{healthId}": {
+      "schema": { "$ref": "#/entities/HealthRecord" },
+      "description": "BMI and HFA nutritional monitoring records."
+    },
+    "/booksIssued/{issueId}": {
+      "schema": { "$ref": "#/entities/BookIssue" },
+      "description": "SF3 books issued and returned per learner."
+    },
+    "/learnerRequirements/{reqId}": {
+      "schema": { "$ref": "#/entities/LearnerRequirement" },
+      "description": "Submitted/pending requirements and teacher remarks."
+    },
+    "/learningResources/{resourceId}": {
+      "schema": { "$ref": "#/entities/LearningResource" },
+      "description": "Digital learning materials repository."
+    },
+    "/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "School calendar events, exams, holidays, and announcements."
+    },
+    "/generatedForms/{formId}": {
+      "schema": { "$ref": "#/entities/GeneratedForm" },
+      "description": "History of generated school forms."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Encrypted/admin-protected backup snapshots."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable activity and security audit logs."
+    }
+  }
+}

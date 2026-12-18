@@ -1,0 +1,10 @@
+{
+  "name": "School Data Management System",
+  "description": "School Data Management System for WESTERN BUKIDNON ACADEMY, INC. covering Kindergarten to Senior High School learner registry, ID card studio, attendance, grade center, official school forms, face-verified faculty login, and analytics.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,908 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives & Role Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
+        && request.auth.token.email is string;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 128 && id.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidPinHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]+$');
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && userEmailLower() == 'insidebukidnon08@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isPinSessionValid() {
+      return hasUserDoc()
+        && userDoc().pinVerified == true
+        && 'pinHash' in userDoc()
+        && isValidPinHash(userDoc().pinHash)
+        && exists(/databases/$(database)/documents/pinPasses/$(userDoc().pinHash))
+        && get(/databases/$(database)/documents/pinPasses/$(userDoc().pinHash)).data.active == true;
+    }
+
+    function isActiveUser() {
+      return isBootstrapAdmin() || (hasUserDoc() && userDoc().active == true && (isVerified() || isPinSessionValid()));
+    }
+
+    function userRole() {
+      return isBootstrapAdmin() ? 'admin' : userDoc().role;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isActiveUser() && userRole() == 'admin');
+    }
+
+    function isSchoolHead() {
+      return isActiveUser() && userRole() == 'school_head';
+    }
+
+    function isRegistrar() {
+      return isActiveUser() && userRole() == 'registrar';
+    }
+
+    function isTeacher() {
+      return isActiveUser() && userRole() == 'teacher';
+    }
+
+    function isActiveStaff() {
+      return isBootstrapAdmin() || (isActiveUser() && userRole() in ['admin', 'school_head', 'registrar', 'teacher']);
+    }
+
+    function isParentOrStudent() {
+      return isActiveUser() && userRole() in ['parent', 'student'];
+    }
+
+    function myLinkedLearnerId() {
+      return hasUserDoc() ? userDoc().linkedLearnerId : '';
+    }
+
+    function isLearnerExisting(learnerId) {
+      return isValidId(learnerId) && exists(/databases/$(database)/documents/learners/$(learnerId));
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Create vs Update)
+    // -------------------------------------------------------------------------
+    function isValidSchoolSettings(data) {
+      return data.keys().hasAll(['schoolName', 'schoolId', 'schoolAddress', 'division', 'region', 'schoolHeadName', 'schoolHeadTitle', 'currentSchoolYear', 'logoDataUrl', 'idThemeColor', 'idTemplateStyle', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['schoolName', 'schoolId', 'schoolAddress', 'division', 'region', 'schoolHeadName', 'schoolHeadTitle', 'currentSchoolYear', 'logoDataUrl', 'idThemeColor', 'idTemplateStyle', 'updatedBy', 'updatedAt'])
+        && data.schoolName is string && data.schoolName.size() >= 2 && data.schoolName.size() <= 150
+        && data.schoolId is string && data.schoolId.size() <= 30
+        && data.schoolAddress is string && data.schoolAddress.size() <= 200
+        && data.division is string && data.division.size() <= 120
+        && data.region is string && data.region.size() <= 120
+        && data.schoolHeadName is string && data.schoolHeadName.size() <= 120
+        && data.schoolHeadTitle is string && data.schoolHeadTitle.size() <= 80
+        && data.currentSchoolYear is string && data.currentSchoolYear.size() >= 4 && data.currentSchoolYear.size() <= 20
+        && data.logoDataUrl is string && data.logoDataUrl.size() <= 200000
+        && data.idThemeColor is string && data.idThemeColor.size() >= 4 && data.idThemeColor.size() <= 20
+        && data.idTemplateStyle in ['malaya', 'aroroy']
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAuthorizedAccountCreate(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'facePhotoDataUrl', 'requireFaceVerification', 'pinHash', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.role in ['admin', 'school_head', 'registrar', 'teacher', 'parent', 'student']
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.linkedLearnerId is string && data.linkedLearnerId.size() <= 64
+        && (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40))
+        && (!('position' in data) || (data.position is string && data.position.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('assignedGrade' in data) || (data.assignedGrade is string && data.assignedGrade.size() <= 30))
+        && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 30))
+        && (!('facePhotoDataUrl' in data) || (data.facePhotoDataUrl is string && data.facePhotoDataUrl.size() <= 200000))
+        && (!('requireFaceVerification' in data) || data.requireFaceVerification is bool)
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128))
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAuthorizedAccountUpdate(data) {
+      return data.keys().hasAll(['displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'facePhotoDataUrl', 'requireFaceVerification', 'pinHash', 'active', 'updatedAt'])
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.role in ['admin', 'school_head', 'registrar', 'teacher', 'parent', 'student']
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.linkedLearnerId is string && data.linkedLearnerId.size() <= 64
+        && (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40))
+        && (!('position' in data) || (data.position is string && data.position.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('assignedGrade' in data) || (data.assignedGrade is string && data.assignedGrade.size() <= 30))
+        && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 30))
+        && (!('facePhotoDataUrl' in data) || (data.facePhotoDataUrl is string && data.facePhotoDataUrl.size() <= 200000))
+        && (!('requireFaceVerification' in data) || data.requireFaceVerification is bool)
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128))
+        && data.active is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserProfileCreate(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'facePhotoDataUrl', 'requireFaceVerification', 'faceVerified', 'lastFaceCaptureDataUrl', 'pinHash', 'pinVerified', 'active', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['admin', 'school_head', 'registrar', 'teacher', 'parent', 'student']
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.linkedLearnerId is string && data.linkedLearnerId.size() <= 64
+        && (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40))
+        && (!('position' in data) || (data.position is string && data.position.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('assignedGrade' in data) || (data.assignedGrade is string && data.assignedGrade.size() <= 30))
+        && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 30))
+        && (!('facePhotoDataUrl' in data) || (data.facePhotoDataUrl is string && data.facePhotoDataUrl.size() <= 200000))
+        && (!('requireFaceVerification' in data) || data.requireFaceVerification is bool)
+        && (!('faceVerified' in data) || data.faceVerified is bool)
+        && (!('lastFaceCaptureDataUrl' in data) || (data.lastFaceCaptureDataUrl is string && data.lastFaceCaptureDataUrl.size() <= 200000))
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128))
+        && (!('pinVerified' in data) || data.pinVerified is bool)
+        && data.active is bool
+        && data.lastLoginAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserProfileUpdate(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'lastLoginAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'facePhotoDataUrl', 'requireFaceVerification', 'faceVerified', 'lastFaceCaptureDataUrl', 'pinHash', 'pinVerified', 'active', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['admin', 'school_head', 'registrar', 'teacher', 'parent', 'student']
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.linkedLearnerId is string && data.linkedLearnerId.size() <= 64
+        && (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40))
+        && (!('position' in data) || (data.position is string && data.position.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('assignedGrade' in data) || (data.assignedGrade is string && data.assignedGrade.size() <= 30))
+        && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 30))
+        && (!('facePhotoDataUrl' in data) || (data.facePhotoDataUrl is string && data.facePhotoDataUrl.size() <= 200000))
+        && (!('requireFaceVerification' in data) || data.requireFaceVerification is bool)
+        && (!('faceVerified' in data) || data.faceVerified is bool)
+        && (!('lastFaceCaptureDataUrl' in data) || (data.lastFaceCaptureDataUrl is string && data.lastFaceCaptureDataUrl.size() <= 200000))
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128))
+        && (!('pinVerified' in data) || data.pinVerified is bool)
+        && data.active is bool
+        && data.lastLoginAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPinPassCreate(data) {
+      return data.keys().hasAll(['pinHash', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['pinHash', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidPinHash(data.pinHash)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['admin', 'school_head', 'registrar', 'teacher', 'parent', 'student']
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.linkedLearnerId is string && data.linkedLearnerId.size() <= 64
+        && (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40))
+        && (!('position' in data) || (data.position is string && data.position.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('assignedGrade' in data) || (data.assignedGrade is string && data.assignedGrade.size() <= 30))
+        && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 30))
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPinPassUpdate(data) {
+      return data.keys().hasAll(['pinHash', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['pinHash', 'email', 'displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidPinHash(data.pinHash)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['admin', 'school_head', 'registrar', 'teacher', 'parent', 'student']
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.linkedLearnerId is string && data.linkedLearnerId.size() <= 64
+        && (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40))
+        && (!('position' in data) || (data.position is string && data.position.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('assignedGrade' in data) || (data.assignedGrade is string && data.assignedGrade.size() <= 30))
+        && (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 30))
+        && data.active is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPersonnelCreate(data) {
+      return data.keys().hasAll(['employeeId', 'fullName', 'category', 'position', 'department', 'assignedGrade', 'assignedSection', 'email', 'contactNumber', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['employeeId', 'fullName', 'category', 'position', 'department', 'assignedGrade', 'assignedSection', 'email', 'contactNumber', 'facePhotoDataUrl', 'status', 'createdAt', 'updatedAt'])
+        && data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 40
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.category in ['Teaching', 'Non-Teaching']
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 80
+        && data.department is string && data.department.size() <= 80
+        && data.assignedGrade is string && data.assignedGrade.size() <= 30
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.email is string && data.email.size() <= 128
+        && data.contactNumber is string && data.contactNumber.size() <= 30
+        && (!('facePhotoDataUrl' in data) || (data.facePhotoDataUrl is string && data.facePhotoDataUrl.size() <= 200000))
+        && data.status in ['Active', 'On Leave', 'Inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPersonnelUpdate(data) {
+      return data.keys().hasAll(['employeeId', 'fullName', 'category', 'position', 'department', 'assignedGrade', 'assignedSection', 'email', 'contactNumber', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['employeeId', 'fullName', 'category', 'position', 'department', 'assignedGrade', 'assignedSection', 'email', 'contactNumber', 'facePhotoDataUrl', 'status', 'createdAt', 'updatedAt'])
+        && data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 40
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.category in ['Teaching', 'Non-Teaching']
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 80
+        && data.department is string && data.department.size() <= 80
+        && data.assignedGrade is string && data.assignedGrade.size() <= 30
+        && data.assignedSection is string && data.assignedSection.size() <= 60
+        && data.email is string && data.email.size() <= 128
+        && data.contactNumber is string && data.contactNumber.size() <= 30
+        && (!('facePhotoDataUrl' in data) || (data.facePhotoDataUrl is string && data.facePhotoDataUrl.size() <= 200000))
+        && data.status in ['Active', 'On Leave', 'Inactive']
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLearnerCreate(data) {
+      return data.keys().hasAll(['lrn', 'lastName', 'firstName', 'middleName', 'extensionName', 'fullName', 'photoDataUrl', 'dateOfBirth', 'age', 'gender', 'gradeLevel', 'section', 'schoolYear', 'trackStrand', 'curriculum', 'adviserName', 'address', 'parentGuardianName', 'parentGuardianRelation', 'emergencyContact', 'enrollmentStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['lrn', 'lastName', 'firstName', 'middleName', 'extensionName', 'fullName', 'photoDataUrl', 'dateOfBirth', 'age', 'gender', 'gradeLevel', 'section', 'schoolYear', 'trackStrand', 'curriculum', 'adviserName', 'address', 'parentGuardianName', 'parentGuardianRelation', 'emergencyContact', 'enrollmentStatus', 'createdAt', 'updatedAt'])
+        && data.lrn is string && data.lrn.size() >= 6 && data.lrn.size() <= 20 && data.lrn.matches('^[0-9]+$')
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 60
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 60
+        && data.middleName is string && data.middleName.size() <= 60
+        && data.extensionName is string && data.extensionName.size() <= 20
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 160
+        && data.photoDataUrl is string && data.photoDataUrl.size() <= 250000
+        && data.dateOfBirth is string && data.dateOfBirth.size() >= 4 && data.dateOfBirth.size() <= 20
+        && data.age is int && data.age >= 3 && data.age <= 99
+        && data.gender in ['Male', 'Female']
+        && data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() >= 1 && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() >= 4 && data.schoolYear.size() <= 20
+        && data.trackStrand is string && data.trackStrand.size() <= 80
+        && data.curriculum is string && data.curriculum.size() <= 120
+        && data.adviserName is string && data.adviserName.size() <= 120
+        && data.address is string && data.address.size() <= 200
+        && data.parentGuardianName is string && data.parentGuardianName.size() <= 120
+        && data.parentGuardianRelation is string && data.parentGuardianRelation.size() <= 40
+        && data.emergencyContact is string && data.emergencyContact.size() <= 40
+        && data.enrollmentStatus in ['Enrolled', 'Pending', 'Transferred Out', 'Dropped', 'Archived']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLearnerUpdate(data) {
+      return data.keys().hasAll(['lrn', 'lastName', 'firstName', 'middleName', 'extensionName', 'fullName', 'photoDataUrl', 'dateOfBirth', 'age', 'gender', 'gradeLevel', 'section', 'schoolYear', 'trackStrand', 'curriculum', 'adviserName', 'address', 'parentGuardianName', 'parentGuardianRelation', 'emergencyContact', 'enrollmentStatus', 'updatedAt'])
+        && data.keys().hasOnly(['lrn', 'lastName', 'firstName', 'middleName', 'extensionName', 'fullName', 'photoDataUrl', 'dateOfBirth', 'age', 'gender', 'gradeLevel', 'section', 'schoolYear', 'trackStrand', 'curriculum', 'adviserName', 'address', 'parentGuardianName', 'parentGuardianRelation', 'emergencyContact', 'enrollmentStatus', 'createdAt', 'updatedAt'])
+        && data.lrn is string && data.lrn.size() >= 6 && data.lrn.size() <= 20 && data.lrn.matches('^[0-9]+$')
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 60
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 60
+        && data.middleName is string && data.middleName.size() <= 60
+        && data.extensionName is string && data.extensionName.size() <= 20
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 160
+        && data.photoDataUrl is string && data.photoDataUrl.size() <= 250000
+        && data.dateOfBirth is string && data.dateOfBirth.size() >= 4 && data.dateOfBirth.size() <= 20
+        && data.age is int && data.age >= 3 && data.age <= 99
+        && data.gender in ['Male', 'Female']
+        && data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() >= 1 && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() >= 4 && data.schoolYear.size() <= 20
+        && data.trackStrand is string && data.trackStrand.size() <= 80
+        && data.curriculum is string && data.curriculum.size() <= 120
+        && data.adviserName is string && data.adviserName.size() <= 120
+        && data.address is string && data.address.size() <= 200
+        && data.parentGuardianName is string && data.parentGuardianName.size() <= 120
+        && data.parentGuardianRelation is string && data.parentGuardianRelation.size() <= 40
+        && data.emergencyContact is string && data.emergencyContact.size() <= 40
+        && data.enrollmentStatus in ['Enrolled', 'Pending', 'Transferred Out', 'Dropped', 'Archived']
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAttendanceCreate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'date', 'month', 'status', 'remarks', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'date', 'month', 'status', 'remarks', 'recordedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.month is string && data.month.size() >= 6 && data.month.size() <= 10
+        && data.status in ['Present', 'Absent', 'Late', 'Excused']
+        && data.remarks is string && data.remarks.size() <= 250
+        && data.recordedBy is string && data.recordedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAttendanceUpdate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'date', 'month', 'status', 'remarks', 'recordedBy', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'date', 'month', 'status', 'remarks', 'recordedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.month is string && data.month.size() >= 6 && data.month.size() <= 10
+        && data.status in ['Present', 'Absent', 'Late', 'Excused']
+        && data.remarks is string && data.remarks.size() <= 250
+        && data.recordedBy is string && data.recordedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidGradeCreate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'subject', 'q1', 'q2', 'q3', 'q4', 'finalRating', 'remarks', 'encodedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'subject', 'q1', 'q2', 'q3', 'q4', 'finalRating', 'remarks', 'encodedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && (data.q1 == null || (data.q1 is number && data.q1 >= 0 && data.q1 <= 100))
+        && (data.q2 == null || (data.q2 is number && data.q2 >= 0 && data.q2 <= 100))
+        && (data.q3 == null || (data.q3 is number && data.q3 >= 0 && data.q3 <= 100))
+        && (data.q4 == null || (data.q4 is number && data.q4 >= 0 && data.q4 <= 100))
+        && (data.finalRating == null || (data.finalRating is number && data.finalRating >= 0 && data.finalRating <= 100))
+        && data.remarks in ['Passed', 'Failed', 'Incomplete']
+        && data.encodedBy is string && data.encodedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidGradeUpdate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'subject', 'q1', 'q2', 'q3', 'q4', 'finalRating', 'remarks', 'encodedBy', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'subject', 'q1', 'q2', 'q3', 'q4', 'finalRating', 'remarks', 'encodedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && (data.q1 == null || (data.q1 is number && data.q1 >= 0 && data.q1 <= 100))
+        && (data.q2 == null || (data.q2 is number && data.q2 >= 0 && data.q2 <= 100))
+        && (data.q3 == null || (data.q3 is number && data.q3 >= 0 && data.q3 <= 100))
+        && (data.q4 == null || (data.q4 is number && data.q4 >= 0 && data.q4 <= 100))
+        && (data.finalRating == null || (data.finalRating is number && data.finalRating >= 0 && data.finalRating <= 100))
+        && data.remarks in ['Passed', 'Failed', 'Incomplete']
+        && data.encodedBy is string && data.encodedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidHealthRecordCreate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gender', 'ageYears', 'gradeLevel', 'section', 'schoolYear', 'heightCm', 'weightKg', 'bmi', 'bmiStatus', 'hfaStatus', 'monitoringDate', 'notes', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gender', 'ageYears', 'gradeLevel', 'section', 'schoolYear', 'heightCm', 'weightKg', 'bmi', 'bmiStatus', 'hfaStatus', 'monitoringDate', 'notes', 'recordedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gender in ['Male', 'Female']
+        && data.ageYears is number && data.ageYears >= 3 && data.ageYears <= 99
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.heightCm is number && data.heightCm >= 50 && data.heightCm <= 250
+        && data.weightKg is number && data.weightKg >= 10 && data.weightKg <= 250
+        && data.bmi is number && data.bmi >= 5 && data.bmi <= 80
+        && data.bmiStatus in ['Severely Wasted', 'Wasted', 'Normal', 'Overweight', 'Obese']
+        && data.hfaStatus in ['Severely Stunted', 'Stunted', 'Normal', 'Tall']
+        && data.monitoringDate is string && data.monitoringDate.size() >= 8 && data.monitoringDate.size() <= 20
+        && data.notes is string && data.notes.size() <= 300
+        && data.recordedBy is string && data.recordedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidHealthRecordUpdate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gender', 'ageYears', 'gradeLevel', 'section', 'schoolYear', 'heightCm', 'weightKg', 'bmi', 'bmiStatus', 'hfaStatus', 'monitoringDate', 'notes', 'recordedBy', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gender', 'ageYears', 'gradeLevel', 'section', 'schoolYear', 'heightCm', 'weightKg', 'bmi', 'bmiStatus', 'hfaStatus', 'monitoringDate', 'notes', 'recordedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gender in ['Male', 'Female']
+        && data.ageYears is number && data.ageYears >= 3 && data.ageYears <= 99
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.heightCm is number && data.heightCm >= 50 && data.heightCm <= 250
+        && data.weightKg is number && data.weightKg >= 10 && data.weightKg <= 250
+        && data.bmi is number && data.bmi >= 5 && data.bmi <= 80
+        && data.bmiStatus in ['Severely Wasted', 'Wasted', 'Normal', 'Overweight', 'Obese']
+        && data.hfaStatus in ['Severely Stunted', 'Stunted', 'Normal', 'Tall']
+        && data.monitoringDate is string && data.monitoringDate.size() >= 8 && data.monitoringDate.size() <= 20
+        && data.notes is string && data.notes.size() <= 300
+        && data.recordedBy is string && data.recordedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBookIssueCreate(data) {
+      return data.keys().hasAll(['learnerId', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'bookTitle', 'subject', 'dateIssued', 'dateReturned', 'condition', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'bookTitle', 'subject', 'dateIssued', 'dateReturned', 'condition', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.bookTitle is string && data.bookTitle.size() >= 1 && data.bookTitle.size() <= 160
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && data.dateIssued is string && data.dateIssued.size() <= 20
+        && data.dateReturned is string && data.dateReturned.size() <= 20
+        && data.condition in ['Good', 'Damaged', 'Lost']
+        && data.status in ['Issued', 'Returned']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBookIssueUpdate(data) {
+      return data.keys().hasAll(['learnerId', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'bookTitle', 'subject', 'dateIssued', 'dateReturned', 'condition', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'bookTitle', 'subject', 'dateIssued', 'dateReturned', 'condition', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.bookTitle is string && data.bookTitle.size() >= 1 && data.bookTitle.size() <= 160
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && data.dateIssued is string && data.dateIssued.size() <= 20
+        && data.dateReturned is string && data.dateReturned.size() <= 20
+        && data.condition in ['Good', 'Damaged', 'Lost']
+        && data.status in ['Issued', 'Returned']
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLearnerRequirementCreate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'documentName', 'status', 'teacherRemark', 'note', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'documentName', 'status', 'teacherRemark', 'note', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 120
+        && data.status in ['Submitted', 'Pending']
+        && data.teacherRemark is string && data.teacherRemark.size() <= 500
+        && data.note is string && data.note.size() <= 500
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLearnerRequirementUpdate(data) {
+      return data.keys().hasAll(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'documentName', 'status', 'teacherRemark', 'note', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['learnerId', 'lrn', 'learnerName', 'gradeLevel', 'section', 'schoolYear', 'documentName', 'status', 'teacherRemark', 'note', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.learnerId)
+        && data.lrn is string && data.lrn.size() <= 20
+        && data.learnerName is string && data.learnerName.size() >= 2 && data.learnerName.size() <= 160
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 120
+        && data.status in ['Submitted', 'Pending']
+        && data.teacherRemark is string && data.teacherRemark.size() <= 500
+        && data.note is string && data.note.size() <= 500
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLearningResource(data) {
+      return data.keys().hasAll(['title', 'description', 'gradeLevel', 'subject', 'schoolYear', 'fileName', 'fileType', 'fileSizeBytes', 'fileDataUrl', 'uploadedBy', 'createdAt'])
+        && data.keys().hasOnly(['title', 'description', 'gradeLevel', 'subject', 'schoolYear', 'fileName', 'fileType', 'fileSizeBytes', 'fileDataUrl', 'uploadedBy', 'createdAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 400
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.subject is string && data.subject.size() <= 80
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.fileType in ['PDF', 'DOCX', 'PPTX', 'XLSX', 'IMAGE', 'OTHER']
+        && data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 650000
+        && data.fileDataUrl is string && data.fileDataUrl.size() <= 650000
+        && data.uploadedBy is string && data.uploadedBy.size() <= 128
+        && data.createdAt == request.time;
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll(['title', 'category', 'startDate', 'endDate', 'description', 'location', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['title', 'category', 'startDate', 'endDate', 'description', 'location', 'createdBy', 'createdAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.category in ['School Event', 'Examination', 'Holiday', 'Announcement']
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 20
+        && data.description is string && data.description.size() <= 500
+        && data.location is string && data.location.size() <= 120
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt == request.time;
+    }
+
+    function isValidGeneratedForm(data) {
+      return data.keys().hasAll(['formType', 'title', 'schoolYear', 'gradeLevel', 'section', 'learnerId', 'learnerName', 'generatedBy', 'createdAt'])
+        && data.keys().hasOnly(['formType', 'title', 'schoolYear', 'gradeLevel', 'section', 'learnerId', 'learnerName', 'generatedBy', 'createdAt'])
+        && data.formType in ['SF1', 'SF2', 'SF3', 'SF4', 'SF5', 'SF6', 'SF7', 'SF8', 'SF9', 'SF10', 'CERTIFICATE', 'CLEARANCE']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.learnerId is string && data.learnerId.size() <= 128
+        && data.learnerName is string && data.learnerName.size() <= 160
+        && data.generatedBy is string && data.generatedBy.size() <= 128
+        && data.createdAt == request.time;
+    }
+
+    function isValidBackupRecord(data) {
+      return data.keys().hasAll(['label', 'backupType', 'recordCount', 'createdBy', 'createdAt', 'snapshot'])
+        && data.keys().hasOnly(['label', 'backupType', 'recordCount', 'createdBy', 'createdAt', 'snapshot'])
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 160
+        && data.backupType in ['Manual', 'Scheduled']
+        && data.recordCount is int && data.recordCount >= 0
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt == request.time
+        && data.snapshot is map;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'actorRole', 'action', 'module', 'targetId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorEmail', 'actorRole', 'action', 'module', 'targetId', 'details', 'createdAt'])
+        && data.actorUid == request.auth.uid
+        && data.actorEmail is string && data.actorEmail.size() <= 128
+        && data.actorRole is string && data.actorRole.size() <= 30
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.module is string && data.module.size() >= 1 && data.module.size() <= 60
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.details is string && data.details.size() <= 300
+        && data.createdAt == request.time;
+    }
+
+    function isValidTeacherAssignment(data) {
+      return data.keys().hasAll(['teacherEmail', 'teacherName', 'gradeLevel', 'section', 'subject', 'learnerIds', 'schoolYear', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['teacherEmail', 'teacherName', 'gradeLevel', 'section', 'subject', 'learnerIds', 'schoolYear', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.teacherEmail is string && data.teacherEmail.size() >= 3 && data.teacherEmail.size() <= 128
+        && data.teacherName is string && data.teacherName.size() >= 2 && data.teacherName.size() <= 120
+        && data.gradeLevel is string && data.gradeLevel.size() <= 30
+        && data.section is string && data.section.size() <= 60
+        && data.subject is string && data.subject.size() <= 80
+        && data.learnerIds is list
+        && data.schoolYear is string && data.schoolYear.size() <= 20
+        && data.assignedBy is string && data.assignedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Blocks
+    // -------------------------------------------------------------------------
+
+    match /schoolSettings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(settingId) && isValidSchoolSettings(incoming()) && isAdmin();
+      allow update: if isValidId(settingId) && isValidSchoolSettings(incoming()) && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schoolName', 'schoolId', 'schoolAddress', 'division', 'region', 'schoolHeadName', 'schoolHeadTitle', 'currentSchoolYear', 'logoDataUrl', 'idThemeColor', 'idTemplateStyle', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /authorizedAccounts/{emailId} {
+      allow get: if isValidEmailId(emailId) && isVerified() && (isAdmin() || userEmailLower() == emailId);
+      allow list: if isAdmin();
+      allow create: if isValidEmailId(emailId) && isValidAuthorizedAccountCreate(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isValidEmailId(emailId) && isValidAuthorizedAccountUpdate(incoming())
+        && incoming().email == existing().email
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'facePhotoDataUrl', 'requireFaceVerification', 'pinHash', 'active', 'updatedAt']);
+      allow delete: if isValidEmailId(emailId) && isAdmin();
+    }
+
+    match /pinPasses/{pinHash} {
+      allow get: if isValidPinHash(pinHash) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidPinHash(pinHash) && isAdmin() && isValidPinPassCreate(incoming())
+        && incoming().pinHash == pinHash
+        && incoming().createdAt == request.time;
+      allow update: if isValidPinHash(pinHash) && isAdmin() && isValidPinPassUpdate(incoming())
+        && incoming().pinHash == pinHash
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'assignedSection', 'linkedLearnerId', 'employeeId', 'position', 'department', 'assignedGrade', 'contactNumber', 'active', 'updatedAt']);
+      allow delete: if isValidPinHash(pinHash) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isSignedIn() && isValidUserProfileCreate(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && userId == request.auth.uid
+        && (
+          (isBootstrapAdmin() && incoming().role == 'admin' && incoming().active == true)
+          || (
+            isVerified()
+            && exists(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower()))
+            && get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data.active == true
+            && incoming().role == get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data.role
+            && incoming().active == true
+            && (!('faceVerified' in incoming()) || incoming().faceVerified == false)
+            && (!('pinVerified' in incoming()) || incoming().pinVerified == false)
+            && (
+              !('pinHash' in incoming())
+              || incoming().pinHash == ''
+              || (
+                'pinHash' in get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data
+                && incoming().pinHash == get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data.pinHash
+              )
+            )
+          )
+          || (
+            'pinHash' in incoming()
+            && isValidPinHash(incoming().pinHash)
+            && incoming().pinVerified == true
+            && incoming().active == true
+            && exists(/databases/$(database)/documents/pinPasses/$(incoming().pinHash))
+            && get(/databases/$(database)/documents/pinPasses/$(incoming().pinHash)).data.active == true
+            && incoming().role == get(/databases/$(database)/documents/pinPasses/$(incoming().pinHash)).data.role
+            && incoming().email == get(/databases/$(database)/documents/pinPasses/$(incoming().pinHash)).data.email
+            && incoming().assignedSection == get(/databases/$(database)/documents/pinPasses/$(incoming().pinHash)).data.assignedSection
+            && incoming().linkedLearnerId == get(/databases/$(database)/documents/pinPasses/$(incoming().pinHash)).data.linkedLearnerId
+          )
+        );
+      allow update: if isValidId(userId) && isValidUserProfileUpdate(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && (
+          isAdmin()
+          || (
+            userId == request.auth.uid
+            && isActiveUser()
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().assignedSection == existing().assignedSection
+            && incoming().linkedLearnerId == existing().linkedLearnerId
+            && (!('facePhotoDataUrl' in existing()) || !('facePhotoDataUrl' in incoming()) || incoming().facePhotoDataUrl == existing().facePhotoDataUrl)
+            && (!('requireFaceVerification' in existing()) || !('requireFaceVerification' in incoming()) || incoming().requireFaceVerification == existing().requireFaceVerification)
+            && (!('pinHash' in existing()) || !('pinHash' in incoming()) || incoming().pinHash == existing().pinHash)
+            && (
+              !('faceVerified' in incoming())
+              || ('faceVerified' in existing() && incoming().faceVerified == existing().faceVerified)
+              || (incoming().faceVerified == false)
+              || (
+                isVerified()
+                && incoming().faceVerified == true
+                && (
+                  ('facePhotoDataUrl' in existing() && existing().facePhotoDataUrl is string && existing().facePhotoDataUrl.size() > 20)
+                  || (
+                    exists(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower()))
+                    && 'facePhotoDataUrl' in get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data
+                    && get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data.facePhotoDataUrl is string
+                    && get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data.facePhotoDataUrl.size() > 20
+                  )
+                )
+                && 'lastFaceCaptureDataUrl' in incoming()
+                && incoming().lastFaceCaptureDataUrl is string
+                && incoming().lastFaceCaptureDataUrl.size() > 20
+              )
+            )
+            && (
+              !('pinVerified' in incoming())
+              || ('pinVerified' in existing() && incoming().pinVerified == existing().pinVerified)
+              || (incoming().pinVerified == false)
+              || (
+                isVerified()
+                && incoming().pinVerified == true
+                && (
+                  ('pinHash' in existing() && existing().pinHash is string && existing().pinHash.size() >= 32)
+                  || (
+                    exists(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower()))
+                    && 'pinHash' in get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data
+                    && get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data.pinHash is string
+                    && get(/databases/$(database)/documents/authorizedAccounts/$(userEmailLower())).data.pinHash.size() >= 32
+                  )
+                )
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastLoginAt', 'lastFaceCaptureDataUrl', 'faceVerified', 'pinVerified', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    match /personnel/{personnelId} {
+      allow get: if isValidId(personnelId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(personnelId) && isValidPersonnelCreate(incoming())
+        && incoming().createdAt == request.time
+        && (isAdmin() || isRegistrar() || isSchoolHead());
+      allow update: if isValidId(personnelId) && isValidPersonnelUpdate(incoming())
+        && (isAdmin() || isRegistrar() || isSchoolHead())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['employeeId', 'fullName', 'category', 'position', 'department', 'assignedGrade', 'assignedSection', 'email', 'contactNumber', 'facePhotoDataUrl', 'status', 'updatedAt']);
+      allow delete: if isValidId(personnelId) && (isAdmin() || isRegistrar());
+    }
+
+    match /learners/{learnerId} {
+      allow get: if isValidId(learnerId) && (isActiveStaff() || (isParentOrStudent() && myLinkedLearnerId() == learnerId));
+      allow list: if isActiveStaff();
+      allow create: if isValidId(learnerId) && isValidLearnerCreate(incoming())
+        && incoming().createdAt == request.time
+        && (isAdmin() || isRegistrar() || isSchoolHead());
+      allow update: if isValidId(learnerId) && isValidLearnerUpdate(incoming())
+        && (isAdmin() || isRegistrar() || isSchoolHead())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lrn', 'lastName', 'firstName', 'middleName', 'extensionName', 'fullName', 'photoDataUrl', 'dateOfBirth', 'age', 'gender', 'gradeLevel', 'section', 'schoolYear', 'trackStrand', 'curriculum', 'adviserName', 'address', 'parentGuardianName', 'parentGuardianRelation', 'emergencyContact', 'enrollmentStatus', 'updatedAt']);
+      allow delete: if isValidId(learnerId) && (isAdmin() || isRegistrar());
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && (isActiveStaff() || (isParentOrStudent() && existing().learnerId == myLinkedLearnerId()));
+      allow list: if isActiveStaff() || (isParentOrStudent() && resource.data.learnerId == myLinkedLearnerId());
+      allow create: if isValidId(attendanceId) && isValidAttendanceCreate(incoming())
+        && incoming().createdAt == request.time
+        && isActiveStaff()
+        && isLearnerExisting(incoming().learnerId);
+      allow update: if isValidId(attendanceId) && isValidAttendanceUpdate(incoming())
+        && incoming().learnerId == existing().learnerId
+        && isActiveStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks', 'recordedBy', 'gradeLevel', 'section', 'learnerName', 'updatedAt']);
+      allow delete: if isValidId(attendanceId) && (isAdmin() || isRegistrar());
+    }
+
+    match /grades/{gradeId} {
+      allow get: if isValidId(gradeId) && (isActiveStaff() || (isParentOrStudent() && existing().learnerId == myLinkedLearnerId()));
+      allow list: if isActiveStaff() || (isParentOrStudent() && resource.data.learnerId == myLinkedLearnerId());
+      allow create: if isValidId(gradeId) && isValidGradeCreate(incoming())
+        && incoming().createdAt == request.time
+        && isActiveStaff()
+        && isLearnerExisting(incoming().learnerId);
+      allow update: if isValidId(gradeId) && isValidGradeUpdate(incoming())
+        && incoming().learnerId == existing().learnerId
+        && isActiveStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['q1', 'q2', 'q3', 'q4', 'finalRating', 'remarks', 'encodedBy', 'gradeLevel', 'section', 'learnerName', 'updatedAt']);
+      allow delete: if isValidId(gradeId) && (isAdmin() || isRegistrar());
+    }
+
+    match /healthRecords/{healthId} {
+      allow get: if isValidId(healthId) && (isActiveStaff() || (isParentOrStudent() && existing().learnerId == myLinkedLearnerId()));
+      allow list: if isActiveStaff() || (isParentOrStudent() && resource.data.learnerId == myLinkedLearnerId());
+      allow create: if isValidId(healthId) && isValidHealthRecordCreate(incoming())
+        && incoming().createdAt == request.time
+        && isActiveStaff()
+        && isLearnerExisting(incoming().learnerId);
+      allow update: if isValidId(healthId) && isValidHealthRecordUpdate(incoming())
+        && incoming().learnerId == existing().learnerId
+        && isActiveStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ageYears', 'heightCm', 'weightKg', 'bmi', 'bmiStatus', 'hfaStatus', 'monitoringDate', 'notes', 'recordedBy', 'updatedAt']);
+      allow delete: if isValidId(healthId) && (isAdmin() || isRegistrar());
+    }
+
+    match /booksIssued/{issueId} {
+      allow get: if isValidId(issueId) && (isActiveStaff() || (isParentOrStudent() && existing().learnerId == myLinkedLearnerId()));
+      allow list: if isActiveStaff() || (isParentOrStudent() && resource.data.learnerId == myLinkedLearnerId());
+      allow create: if isValidId(issueId) && isValidBookIssueCreate(incoming())
+        && incoming().createdAt == request.time
+        && (isAdmin() || isRegistrar() || isTeacher() || isSchoolHead())
+        && isLearnerExisting(incoming().learnerId);
+      allow update: if isValidId(issueId) && isValidBookIssueUpdate(incoming())
+        && incoming().learnerId == existing().learnerId
+        && (isAdmin() || isRegistrar() || isTeacher() || isSchoolHead())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dateReturned', 'condition', 'status', 'updatedAt']);
+      allow delete: if isValidId(issueId) && (isAdmin() || isRegistrar());
+    }
+
+    match /learnerRequirements/{reqId} {
+      allow get: if isValidId(reqId) && (isActiveStaff() || (isParentOrStudent() && existing().learnerId == myLinkedLearnerId()));
+      allow list: if isActiveStaff() || (isParentOrStudent() && resource.data.learnerId == myLinkedLearnerId());
+      allow create: if isValidId(reqId) && isValidLearnerRequirementCreate(incoming())
+        && incoming().createdAt == request.time
+        && isActiveStaff()
+        && isLearnerExisting(incoming().learnerId);
+      allow update: if isValidId(reqId) && isValidLearnerRequirementUpdate(incoming())
+        && incoming().learnerId == existing().learnerId
+        && isActiveStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'teacherRemark', 'note', 'updatedBy', 'updatedAt']);
+      allow delete: if isValidId(reqId) && (isAdmin() || isRegistrar());
+    }
+
+    match /learningResources/{resourceId} {
+      allow get: if isValidId(resourceId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(resourceId) && isValidLearningResource(incoming())
+        && isActiveStaff();
+      allow update: if false;
+      allow delete: if isValidId(resourceId) && isActiveStaff();
+    }
+
+    match /calendarEvents/{eventId} {
+      allow get: if isValidId(eventId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(eventId) && isValidCalendarEvent(incoming())
+        && isActiveStaff();
+      allow update: if false;
+      allow delete: if isValidId(eventId) && (isAdmin() || isSchoolHead() || isRegistrar());
+    }
+
+    match /generatedForms/{formId} {
+      allow get: if isValidId(formId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(formId) && isValidGeneratedForm(incoming())
+        && isActiveStaff();
+      allow update: if false;
+      allow delete: if isValidId(formId) && isAdmin();
+    }
+
+    match /backups/{backupId} {
+      allow get: if isValidId(backupId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(backupId) && isValidBackupRecord(incoming()) && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(backupId) && isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || isSchoolHead());
+      allow list: if isAdmin() || isSchoolHead();
+      allow create: if isValidId(logId) && isValidAuditLog(incoming()) && isActiveStaff();
+      allow update, delete: if false;
+    }
+
+    match /teacherAssignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(assignmentId) && isValidTeacherAssignment(incoming())
+        && incoming().createdAt == request.time
+        && (isAdmin() || isSchoolHead());
+      allow update: if isValidId(assignmentId) && isValidTeacherAssignment(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (isAdmin() || isSchoolHead())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['teacherEmail', 'teacherName', 'gradeLevel', 'section', 'subject', 'learnerIds', 'schoolYear', 'assignedBy', 'updatedAt']);
+      allow delete: if isValidId(assignmentId) && (isAdmin() || isSchoolHead());
+    }
+  }
+}
